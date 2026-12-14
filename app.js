@@ -40,6 +40,8 @@
     plClose: $("playlist-close"), plPlay: $("playlist-play"), plShuffle: $("playlist-shuffle"),
     plRename: $("playlist-rename"), plDelete: $("playlist-delete"), plTracks: $("playlist-tracks"),
     addSheet: $("add-sheet"), addList: $("add-list"), addClose: $("add-close"), addNew: $("add-new"),
+    effectsOpen: $("effects-open"), effectsSheet: $("effects-sheet"), effectsClose: $("effects-close"),
+    fxBands: $("fx-bands"), fxPreset: $("fx-preset"), fxReverb: $("fx-reverb"), fxReverbVal: $("fx-reverb-val"),
     lyricsOpen: $("lyrics-open"), lyricsSheet: $("lyrics-sheet"), lyricsClose: $("lyrics-close"),
     lyricsBody: $("lyrics-body"), lyricEarlier: $("lyric-earlier"), lyricLater: $("lyric-later"),
     lyricDelay: $("lyric-delay"), lyricsFind: $("lyrics-find"), lyricsFile: $("lyrics-file"),
@@ -903,6 +905,70 @@
     findLyricsOnline(t, { quiet: true });
   }
 
+  // ---------- effects ----------
+  const fmtDb = (v) => (v > 0 ? "+" : "") + v + " dB";
+  let fxSliders = [];
+  let fxValues = [];
+
+  function buildEffects() {
+    els.fxPreset.replaceChildren(...Object.keys(MochyFx.presets).map((name) => new Option(name, name)));
+    els.fxBands.replaceChildren();
+    fxSliders = [];
+    fxValues = [];
+    MochyFx.labels.forEach((label, i) => {
+      const row = document.createElement("div");
+      row.className = "fx-band";
+      const name = document.createElement("span");
+      name.textContent = label;
+      const input = document.createElement("input");
+      input.type = "range";
+      input.min = "-12";
+      input.max = "12";
+      input.step = "1";
+      input.value = String(MochyFx.state.gains[i]);
+      input.setAttribute("aria-label", `${label} gain`);
+      const val = document.createElement("span");
+      val.className = "muted fx-val";
+      val.textContent = fmtDb(MochyFx.state.gains[i]);
+      input.addEventListener("input", () => {
+        const v = Number(input.value);
+        MochyFx.setBand(i, v);
+        val.textContent = fmtDb(v);
+        syncPresetName();
+      });
+      row.append(name, input, val);
+      els.fxBands.append(row);
+      fxSliders.push(input);
+      fxValues.push(val);
+    });
+    els.fxReverb.value = String(MochyFx.state.reverb);
+    els.fxReverbVal.textContent = Math.round(MochyFx.state.reverb * 100) + "%";
+    syncPresetName();
+  }
+
+  // Shows the matching preset name, or nothing when the bands are a custom mix.
+  function syncPresetName() {
+    const gains = MochyFx.state.gains;
+    const match = Object.keys(MochyFx.presets).find((k) =>
+      MochyFx.presets[k].every((g, i) => g === gains[i]));
+    els.fxPreset.selectedIndex = match ? Object.keys(MochyFx.presets).indexOf(match) : -1;
+  }
+
+  function applyPreset(name) {
+    const gains = MochyFx.presets[name];
+    if (!gains) return;
+    gains.forEach((g, i) => {
+      MochyFx.setBand(i, g);
+      fxSliders[i].value = String(g);
+      fxValues[i].textContent = fmtDb(g);
+    });
+  }
+
+  function openEffects() {
+    if (!window.MochyFx) { showToast("Effects aren't available in this browser."); return; }
+    els.effectsSheet.hidden = false;
+  }
+
   function openLyrics() {
     if (!current()) { showToast("Play a song to see its lyrics."); return; }
     els.lyricsSheet.hidden = false;
@@ -988,7 +1054,7 @@
     els.audio.volume = state.volume;
     els.seek.value = 0;
     els.timeNow.textContent = "0:00";
-    if (autoplay) els.audio.play().catch(() => {});
+    if (autoplay) { ensureEffects(); els.audio.play().catch(() => {}); }
     applyAccent(t);
     updateChrome();
     refreshAll();
@@ -1039,9 +1105,15 @@
     load(currentId(), true);
   }
 
+  // Routes the audio element through the effects chain once, on the first user-started playback.
+  function ensureEffects() {
+    if (!window.MochyFx) return;
+    try { MochyFx.attach(els.audio); MochyFx.resume(); } catch { /* effects unavailable: play plain */ }
+  }
+
   function togglePlay() {
     if (!els.audio.src) return;
-    if (els.audio.paused) els.audio.play().catch(() => {});
+    if (els.audio.paused) { ensureEffects(); els.audio.play().catch(() => {}); }
     else els.audio.pause();
   }
 
@@ -1224,6 +1296,16 @@
     });
     els.importGo.addEventListener("click", commitImport);
 
+    if (window.MochyFx) buildEffects();
+    else els.effectsOpen.hidden = true;
+    els.effectsOpen.addEventListener("click", openEffects);
+    els.effectsClose.addEventListener("click", () => { els.effectsSheet.hidden = true; });
+    els.fxPreset.addEventListener("change", () => applyPreset(els.fxPreset.value));
+    els.fxReverb.addEventListener("input", () => {
+      const v = Number(els.fxReverb.value);
+      MochyFx.setReverb(v);
+      els.fxReverbVal.textContent = Math.round(v * 100) + "%";
+    });
     els.lyricsOpen.addEventListener("click", openLyrics);
     els.lyricsClose.addEventListener("click", () => { els.lyricsSheet.hidden = true; });
     els.lyricEarlier.addEventListener("click", () => setLyricDelay(-0.5));

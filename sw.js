@@ -4,7 +4,7 @@ const CACHE = "mochy-web-v2";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["./", "index.html", "styles.css", "app.js", "tags.js", "lyrics.js", "manifest.webmanifest"])));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["./", "index.html", "styles.css", "app.js", "tags.js", "lyrics.js", "fx.js", "manifest.webmanifest"])));
 });
 
 self.addEventListener("activate", (event) => {

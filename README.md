@@ -45,7 +45,9 @@ Matching ignores case, accents, punctuation, and bracketed text such as "(Remast
 - Lyric timing can be adjusted earlier or later (0.5 s steps), saved per song
 - Lyrics are saved with the song, so they work offline once found
 
-**Not yet included:** drag-to-reorder, word-by-word lyrics, audio effects (equalizer, reverb, crossfade), and live connections to Spotify and Apple Music. These are planned for later phases.
+**Audio effects:** a five-band equaliser with presets, and a reverb control (Web Audio). Crossfade is not included yet.
+
+**Not yet included:** drag-to-reorder, word-by-word lyrics, crossfade, and live connections to Spotify and Apple Music. These are planned for later phases.
 
 ## Running it
 

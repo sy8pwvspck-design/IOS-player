@@ -225,3 +225,13 @@ html, body {
 .sheet-head h2 { margin: 0; font-size: 22px; }
 
 .queue-empty { color: var(--muted); padding: 24px; }
+
+/* Effects sheet */
+.fx-row { display: flex; align-items: center; gap: 12px; margin: 0 16px 14px; }
+.fx-row label { min-width: 64px; }
+.fx-row select { flex: 1; font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line, #ddd); background: var(--surface, #fff); color: inherit; }
+.fx-row input[type="range"] { flex: 1; }
+.fx-bands { margin: 0 16px 14px; display: grid; gap: 10px; }
+.fx-band { display: grid; grid-template-columns: 72px 1fr 64px; align-items: center; gap: 10px; }
+.fx-band input[type="range"] { width: 100%; }
+.fx-val { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

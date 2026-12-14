@@ -76,6 +76,7 @@
           <button id="player-close" class="icon-btn" aria-label="Close player">&#8964;</button>
           <span class="muted">Now playing</span>
           <div class="head-actions">
+            <button id="effects-open" class="chip">Effects</button>
             <button id="lyrics-open" class="chip">Lyrics</button>
             <button id="queue-open" class="icon-btn" aria-label="Show queue">&#9776;</button>
           </div>
@@ -137,6 +138,25 @@
       </div>
     </section>
 
+    <!-- Effects sheet -->
+    <section id="effects-sheet" class="sheet" hidden aria-label="Effects">
+      <header class="sheet-head">
+        <h2>Effects</h2>
+        <button id="effects-close" class="btn btn-ghost">Done</button>
+      </header>
+      <div class="fx-row">
+        <label for="fx-preset">Preset</label>
+        <select id="fx-preset"></select>
+      </div>
+      <div id="fx-bands" class="fx-bands"></div>
+      <div class="fx-row">
+        <label for="fx-reverb">Reverb</label>
+        <input id="fx-reverb" type="range" min="0" max="1" step="0.01" value="0">
+        <span id="fx-reverb-val" class="muted fx-val"></span>
+      </div>
+      <p class="muted sheet-sub">Applies to all songs. Saved on this device.</p>
+    </section>
+
     <!-- Playlist sheet -->
     <section id="playlist-sheet" class="sheet" hidden aria-label="Playlist">
       <header class="sheet-head">
@@ -192,6 +212,7 @@
   <audio id="audio" preload="metadata"></audio>
   <script src="tags.js" defer></script>
   <script src="lyrics.js" defer></script>
+  <script src="fx.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>
