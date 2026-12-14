@@ -235,9 +235,17 @@
     }
   }
 
+  const AUDIO_FILE = /\.(mp3|m4a|aac|flac|ogg|oga|opus|wav|aif|aiff|alac)$/i;
+
   async function importFiles(files) {
+    let added = 0;
+    let skipped = 0;
     for (const file of files) {
-      if (!file.type.startsWith("audio/") && !/\.(mp3|m4a|aac|flac|ogg|opus|wav)$/i.test(file.name)) continue;
+      if (!AUDIO_FILE.test(file.name) && !(file.type || "").startsWith("audio/")) {
+        skipped++;
+        continue;
+      }
+      added++;
       const { title, artist } = parseName(file.name);
       const t = { id: uid(), title, artist, blob: file, tagsRead: false };
       await enrichTrack(t);
@@ -247,6 +255,13 @@
     }
     await resolvePending();
     refreshAll();
+    if (!added) {
+      showToast("No audio files were chosen. Pick .mp3, .m4a, .flac or .wav files from the Files app.");
+    } else if (skipped) {
+      showToast(`Added ${added} song${added === 1 ? "" : "s"}. ${skipped} file${skipped === 1 ? " wasn't" : "s weren't"} audio and ${skipped === 1 ? "was" : "were"} skipped.`);
+    } else {
+      showToast(`Added ${added} song${added === 1 ? "" : "s"}.`);
+    }
   }
 
   // Reads title, artist, album, and cover from the file, and derives the accent colour.
