@@ -45,13 +45,6 @@ Matching ignores case, accents, punctuation, and bracketed text such as "(Remast
 - Lyric timing can be adjusted earlier or later (0.5 s steps), saved per song
 - Lyrics are saved with the song, so they work offline once found
 
-**Phase 6 (done):** YouTube player
-
-- Add a YouTube link with **+ YouTube** (watch, youtu.be, shorts, and live links work)
-- Videos play inside the player through YouTube's official embed player, on the page
-- Titles and thumbnails come from YouTube's public oEmbed data
-- Only the video plays: no audio extraction or downloads. YouTube's own ads and restrictions apply, and background play depends on the browser
-
 **Not yet included:** drag-to-reorder, word-by-word lyrics, audio effects (equalizer, reverb, crossfade), and live connections to Spotify and Apple Music. These are planned for later phases.
 
 ## Running it

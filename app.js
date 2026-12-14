@@ -45,7 +45,7 @@
     lyricDelay: $("lyric-delay"), lyricsFind: $("lyrics-find"), lyricsFile: $("lyrics-file"),
     importOpen: $("import-open"), importSheet: $("import-sheet"), importClose: $("import-close"),
     importFile: $("import-file"), importPreview: $("import-preview"), importGo: $("import-go"),
-    toast: $("toast"), ytPanel: $("yt-panel"), youtubeAdd: $("youtube-add"),
+    toast: $("toast"),
   };
 
   // ---------- state ----------
@@ -68,7 +68,6 @@
     addTrackId: null,
     importBatch: [],      // parsed playlists waiting to be confirmed: [{ name, entries, service, include }]
     lyricIndex: -1,       // line highlighted in the lyrics sheet
-    mode: "audio",        // "audio" (files) | "youtube" (embedded YouTube player)
   };
 
   // ---------- preferences (localStorage, best effort) ----------
@@ -157,9 +156,9 @@
   // Only the stored fields go to IndexedDB (object URLs are per session).
   function persistable(t) {
     const { id, title, artist, album, blob, cover, accent, tagsRead, duration,
-      lyrics, lyricsSource, lyricsChecked, lyricDelay, kind, videoId } = t;
+      lyrics, lyricsSource, lyricsChecked, lyricDelay } = t;
     return { id, title, artist, album, blob, cover, accent, tagsRead, duration,
-      lyrics, lyricsSource, lyricsChecked, lyricDelay, kind, videoId };
+      lyrics, lyricsSource, lyricsChecked, lyricDelay };
   }
 
   // Sets the player's accent colour from the current song's artwork.
@@ -805,7 +804,7 @@
         p.className = "lyric-line";
         p.textContent = line.text || "♪";
         p.addEventListener("click", () => {
-          media.currentTime = Math.max(0, line.time + (t.lyricDelay || 0));
+          els.audio.currentTime = Math.max(0, line.time + (t.lyricDelay || 0));
         });
         els.lyricsBody.append(p);
       });
@@ -841,7 +840,7 @@
     const t = current();
     const lines = syncedLines(t);
     if (!lines) return;
-    const idx = window.MochyLyrics.currentIndex(lines, media.currentTime - (t.lyricDelay || 0));
+    const idx = window.MochyLyrics.currentIndex(lines, els.audio.currentTime - (t.lyricDelay || 0));
     if (idx === state.lyricIndex && !force) return;
     const nodes = els.lyricsBody.querySelectorAll(".lyric-line");
     if (nodes[state.lyricIndex]) nodes[state.lyricIndex].classList.remove("current");
@@ -900,7 +899,7 @@
   }
 
   function maybeFetchLyrics(t) {
-    if (t.kind === "youtube" || t.lyrics || t.lyricsChecked) return;
+    if (t.lyrics || t.lyricsChecked) return;
     findLyricsOnline(t, { quiet: true });
   }
 
@@ -955,155 +954,6 @@
     refreshAll();
   }
 
-  // ---------- media: audio files and the YouTube player behind one interface ----------
-  // The rest of the app talks to `media`, which routes to whichever is playing. The YouTube
-  // player reports through the <audio> element's events (play, pause, timeupdate, ended, error),
-  // so the same handlers work for both.
-  const yt = { player: null, ready: false, loading: null, state: -1, videoId: null, timer: null, durationShared: false };
-  const isYt = () => state.mode === "youtube";
-  const ytCall = (fn, ...args) => (yt.ready && yt.player && typeof yt.player[fn] === "function" ? yt.player[fn](...args) : undefined);
-
-  const media = {
-    get paused() { return isYt() ? !(yt.state === 1 || yt.state === 3) : els.audio.paused; },
-    get currentTime() { return isYt() ? Number(ytCall("getCurrentTime")) || 0 : els.audio.currentTime; },
-    set currentTime(v) { if (isYt()) ytCall("seekTo", v, true); else els.audio.currentTime = v; },
-    get duration() { return isYt() ? Number(ytCall("getDuration")) || NaN : els.audio.duration; },
-    get src() { return isYt() ? `youtube:${yt.videoId}` : els.audio.src; },
-    set src(v) { els.audio.src = v; },
-    set playbackRate(r) { if (isYt()) ytCall("setPlaybackRate", r); else els.audio.playbackRate = r; },
-    set volume(v) { if (isYt()) ytCall("setVolume", Math.round(v * 100)); else els.audio.volume = v; },
-    play() { if (isYt()) { ytCall("playVideo"); return Promise.resolve(); } return els.audio.play(); },
-    pause() { if (isYt()) ytCall("pauseVideo"); else els.audio.pause(); },
-    removeAttribute(name) { els.audio.removeAttribute(name); },
-    load() { els.audio.load(); },
-  };
-
-  // Accepts a YouTube link (watch, youtu.be, shorts, live, embed) or a bare 11-character ID.
-  function youtubeId(input) {
-    const s = (input || "").trim();
-    const m = s.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-    if (m) return m[1];
-    return /^[A-Za-z0-9_-]{11}$/.test(s) ? s : null;
-  }
-
-  function loadYtApi() {
-    if (window.YT && window.YT.Player) return Promise.resolve();
-    if (!yt.loading) {
-      yt.loading = new Promise((resolve, reject) => {
-        const prev = window.onYouTubeIframeAPIReady;
-        window.onYouTubeIframeAPIReady = () => { if (prev) prev(); resolve(); };
-        const s = document.createElement("script");
-        s.src = "https://www.youtube.com/iframe_api";
-        s.onerror = () => { yt.loading = null; reject(new Error("YouTube player couldn't load")); };
-        document.head.append(s);
-      });
-    }
-    return yt.loading;
-  }
-
-  function ensureYtPlayer() {
-    if (yt.player) return Promise.resolve(yt.player);
-    return loadYtApi().then(() => new Promise((resolve) => {
-      yt.player = new window.YT.Player("yt-host", {
-        width: "100%",
-        height: "100%",
-        playerVars: { playsinline: 1, controls: 0, rel: 0, modestbranding: 1, iv_load_policy: 3 },
-        events: {
-          onReady: () => { yt.ready = true; resolve(yt.player); },
-          onStateChange: (e) => ytStateChanged(e.data),
-          onError: () => els.audio.dispatchEvent(new Event("error")),
-        },
-      });
-    }));
-  }
-
-  function ytStateChanged(s) {
-    const prev = yt.state;
-    yt.state = s;
-    if (s === 1 && prev !== 1) els.audio.dispatchEvent(new Event("play"));
-    if (s === 2 && prev !== 2) els.audio.dispatchEvent(new Event("pause"));
-    if (s === 0) els.audio.dispatchEvent(new Event("ended"));
-  }
-
-  // The YouTube player doesn't fire time events, so poll it and report like an <audio> element.
-  function startYtTicker() {
-    stopYtTicker();
-    yt.timer = setInterval(() => {
-      if (!isYt()) return;
-      const d = media.duration;
-      if (isFinite(d) && d > 0 && !yt.durationShared) {
-        yt.durationShared = true;
-        els.audio.dispatchEvent(new Event("loadedmetadata"));
-      }
-      els.audio.dispatchEvent(new Event("timeupdate"));
-    }, 250);
-  }
-
-  function stopYtTicker() {
-    clearInterval(yt.timer);
-    yt.timer = null;
-  }
-
-  async function loadYoutube(t, autoplay) {
-    els.audio.pause();
-    els.audio.removeAttribute("src");
-    els.audio.load();
-    state.mode = "youtube";
-    yt.videoId = t.videoId;
-    yt.durationShared = false;
-    yt.state = -1;
-    els.ytPanel.hidden = false;
-    els.cover.hidden = true;
-    try {
-      const player = await ensureYtPlayer();
-      if (autoplay) player.loadVideoById(t.videoId);
-      else player.cueVideoById(t.videoId);
-      player.setVolume(Math.round(state.volume * 100));
-      startYtTicker();
-    } catch {
-      showToast("Couldn't load the YouTube player. Check your connection.");
-      els.audio.dispatchEvent(new Event("error"));
-    }
-  }
-
-  // Leaves YouTube mode, so the audio element can play files again.
-  function ytStop() {
-    stopYtTicker();
-    ytCall("stopVideo");
-    state.mode = "audio";
-    yt.videoId = null;
-    yt.state = -1;
-    els.ytPanel.hidden = true;
-    els.cover.hidden = false;
-  }
-
-  async function addYoutubeLink() {
-    const input = window.prompt("Paste a YouTube link");
-    if (!input) return;
-    const id = youtubeId(input);
-    if (!id) {
-      showToast("That doesn't look like a YouTube link.");
-      return;
-    }
-    let title = "YouTube video";
-    let artist = "YouTube";
-    try {
-      const res = await fetch(`https://www.youtube.com/oembed?url=${encodeURIComponent(`https://www.youtube.com/watch?v=${id}`)}&format=json`);
-      if (res.ok) {
-        const d = await res.json();
-        title = d.title || title;
-        artist = d.author_name || artist;
-      }
-    } catch { /* offline: keep the defaults */ }
-    const t = { id: uid(), kind: "youtube", videoId: id, title, artist, blob: null, tagsRead: true };
-    t.coverUrl = `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
-    await dbPut(TRACKS, persistable(t));
-    state.library.push(t);
-    state.byId.set(t.id, t);
-    refreshAll();
-    showToast(`Added "${title}".`);
-  }
-
   // ---------- playback ----------
   function buildOrder(ids, startId, shuffleOn = state.shuffle) {
     if (!shuffleOn) return ids.slice();
@@ -1131,22 +981,14 @@
   function load(id, autoplay) {
     const t = track(id);
     if (!t) return;
-    if (state.objectUrl) {
-      URL.revokeObjectURL(state.objectUrl);
-      state.objectUrl = null;
-    }
-    if (t.kind === "youtube") {
-      loadYoutube(t, autoplay);
-    } else {
-      if (isYt()) ytStop();
-      state.objectUrl = URL.createObjectURL(t.blob);
-      media.src = state.objectUrl;
-      media.playbackRate = 1;
-      media.volume = state.volume;
-      if (autoplay) media.play().catch(() => {});
-    }
+    if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
+    state.objectUrl = URL.createObjectURL(t.blob);
+    els.audio.src = state.objectUrl;
+    els.audio.playbackRate = 1;
+    els.audio.volume = state.volume;
     els.seek.value = 0;
     els.timeNow.textContent = "0:00";
+    if (autoplay) els.audio.play().catch(() => {});
     applyAccent(t);
     updateChrome();
     refreshAll();
@@ -1156,8 +998,7 @@
   }
 
   function stop() {
-    if (isYt()) ytStop();
-    media.pause();
+    els.audio.pause();
     if (state.objectUrl) URL.revokeObjectURL(state.objectUrl);
     state.objectUrl = null;
     els.audio.removeAttribute("src");
@@ -1172,8 +1013,8 @@
 
   function next(fromEnd = false) {
     if (state.repeat === "one" && fromEnd) {
-      media.currentTime = 0;
-      media.play().catch(() => {});
+      els.audio.currentTime = 0;
+      els.audio.play().catch(() => {});
       return;
     }
     if (state.index + 1 < state.order.length) {
@@ -1183,15 +1024,15 @@
       state.index = 0;
       load(currentId(), true);
     } else if (fromEnd) {
-      media.pause();
-      media.currentTime = 0;
+      els.audio.pause();
+      els.audio.currentTime = 0;
       updateChrome();
     }
   }
 
   function previous() {
-    if (media.currentTime > RESTART_THRESHOLD || state.index <= 0) {
-      media.currentTime = 0;
+    if (els.audio.currentTime > RESTART_THRESHOLD || state.index <= 0) {
+      els.audio.currentTime = 0;
       return;
     }
     state.index -= 1;
@@ -1199,9 +1040,9 @@
   }
 
   function togglePlay() {
-    if (!media.src) return;
-    if (media.paused) media.play().catch(() => {});
-    else media.pause();
+    if (!els.audio.src) return;
+    if (els.audio.paused) els.audio.play().catch(() => {});
+    else els.audio.pause();
   }
 
   function setShuffle(on) {
@@ -1226,7 +1067,7 @@
     const cancelHold = () => {
       if (state.holding === action) {
         state.holding = null;
-        media.playbackRate = 1;
+        els.audio.playbackRate = 1;
       }
     };
     button.addEventListener("pointerdown", (e) => {
@@ -1236,7 +1077,7 @@
       clearTimeout(state.holdTimer);
       state.holdTimer = setTimeout(() => {
         state.holding = action;
-        media.playbackRate = rate;
+        els.audio.playbackRate = rate;
       }, HOLD_DELAY);
     });
     button.addEventListener("pointerup", () => {
@@ -1263,7 +1104,7 @@
   // ---------- UI sync ----------
   function updateChrome() {
     const t = current();
-    const playing = !media.paused && !!media.src;
+    const playing = !els.audio.paused && !!els.audio.src;
     const symbol = playing ? "❚❚" : "▶";
     els.toggle.textContent = symbol;
     els.miniToggle.textContent = symbol;
@@ -1325,11 +1166,11 @@
   function setupMediaSession() {
     if (!("mediaSession" in navigator)) return;
     const ms = navigator.mediaSession;
-    ms.setActionHandler("play", () => media.play().catch(() => {}));
-    ms.setActionHandler("pause", () => media.pause());
+    ms.setActionHandler("play", () => els.audio.play().catch(() => {}));
+    ms.setActionHandler("pause", () => els.audio.pause());
     ms.setActionHandler("previoustrack", previous);
     ms.setActionHandler("nexttrack", () => next());
-    ms.setActionHandler("seekto", (d) => { if (d.seekTime != null) media.currentTime = d.seekTime; });
+    ms.setActionHandler("seekto", (d) => { if (d.seekTime != null) els.audio.currentTime = d.seekTime; });
   }
 
   // ---------- wiring ----------
@@ -1342,7 +1183,6 @@
 
     for (const t of els.tabs) t.addEventListener("click", () => showTab(t.dataset.tab));
 
-    els.youtubeAdd.addEventListener("click", addYoutubeLink);
     els.newPlaylist.addEventListener("click", () => newPlaylistFlow(false));
     els.search.addEventListener("input", renderSearch);
 
@@ -1414,18 +1254,18 @@
 
     els.volume.addEventListener("input", () => {
       state.volume = Number(els.volume.value);
-      media.volume = state.volume;
+      els.audio.volume = state.volume;
       savePrefs();
     });
 
     els.seek.addEventListener("pointerdown", () => { state.seeking = true; });
     els.seek.addEventListener("input", () => {
-      const d = media.duration;
+      const d = els.audio.duration;
       if (isFinite(d)) els.timeNow.textContent = fmt((Number(els.seek.value) / 1000) * d);
     });
     els.seek.addEventListener("change", () => {
-      const d = media.duration;
-      if (isFinite(d)) media.currentTime = (Number(els.seek.value) / 1000) * d;
+      const d = els.audio.duration;
+      if (isFinite(d)) els.audio.currentTime = (Number(els.seek.value) / 1000) * d;
       state.seeking = false;
     });
 
@@ -1434,15 +1274,14 @@
     a.addEventListener("pause", updateChrome);
     a.addEventListener("ended", () => next(true));
     a.addEventListener("loadedmetadata", () => {
-      els.timeTotal.textContent = fmt(media.duration);
+      els.timeTotal.textContent = fmt(a.duration);
       const t = current();
-      if (t && isFinite(media.duration)) t.duration = media.duration;
+      if (t && isFinite(a.duration)) t.duration = a.duration;
     });
     a.addEventListener("timeupdate", () => {
-      const d = media.duration;
-      if (!state.seeking && isFinite(d)) {
-        els.seek.value = String(Math.round((media.currentTime / d) * 1000));
-        els.timeNow.textContent = fmt(media.currentTime);
+      if (!state.seeking && isFinite(a.duration)) {
+        els.seek.value = String(Math.round((a.currentTime / a.duration) * 1000));
+        els.timeNow.textContent = fmt(a.currentTime);
       }
       highlightLyric();
     });
@@ -1468,14 +1307,13 @@
       state.library.forEach((t) => {
         state.byId.set(t.id, t);
         if (t.cover) t.coverUrl = URL.createObjectURL(t.cover);
-        else if (t.kind === "youtube") t.coverUrl = `https://i.ytimg.com/vi/${t.videoId}/hqdefault.jpg`;
       });
       state.playlists = playlists.sort((a, b) => a.createdAt - b.createdAt);
       state.playlists.forEach((p) => { p.pending = p.pending || {}; });
     } catch {
       // Storage blocked (private mode, for example): the app still works for this session.
     }
-    media.volume = state.volume;
+    els.audio.volume = state.volume;
     showTab("songs");
     scanTags();
     if ("serviceWorker" in navigator) {
