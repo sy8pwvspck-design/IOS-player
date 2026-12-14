@@ -40,6 +40,9 @@
     plClose: $("playlist-close"), plPlay: $("playlist-play"), plShuffle: $("playlist-shuffle"),
     plRename: $("playlist-rename"), plDelete: $("playlist-delete"), plTracks: $("playlist-tracks"),
     addSheet: $("add-sheet"), addList: $("add-list"), addClose: $("add-close"), addNew: $("add-new"),
+    importOpen: $("import-open"), importSheet: $("import-sheet"), importClose: $("import-close"),
+    importFile: $("import-file"), importPreview: $("import-preview"), importGo: $("import-go"),
+    toast: $("toast"),
   };
 
   // ---------- state ----------
@@ -60,6 +63,7 @@
     tab: "songs",
     openPlaylistId: null,
     addTrackId: null,
+    importBatch: [],      // parsed playlists waiting to be confirmed: [{ name, entries, service, include }]
   };
 
   // ---------- preferences (localStorage, best effort) ----------
@@ -214,6 +218,7 @@
       state.library.push(t);
       state.byId.set(t.id, t);
     }
+    await resolvePending();
     refreshAll();
   }
 
@@ -314,7 +319,8 @@
     if (!pl) { els.plSheet.hidden = true; return; }
     els.plName.textContent = pl.name;
     const ids = playablePlaylistIds(pl);
-    els.plCount.textContent = plural(ids.length, "song");
+    const waiting = pl.trackIds.filter((id) => pl.pending && pl.pending[id]).length;
+    els.plCount.textContent = plural(ids.length, "song") + (waiting ? ` · ${waiting} waiting for ${waiting === 1 ? "file" : "files"}` : "");
     els.plPlay.disabled = !ids.length;
     els.plShuffle.disabled = !ids.length;
     els.plTracks.replaceChildren();
@@ -324,15 +330,23 @@
     }
     pl.trackIds.forEach((tid, i) => {
       const t = track(tid);
-      if (!t) return;
-      els.plTracks.append(trackRow(t, {
-        onActivate: () => play(t.id, playablePlaylistIds(pl)),
-        actions: [
-          { label: "↑", aria: "Move up", disabled: i === 0, onClick: () => movePlaylistTrack(pl, i, -1) },
-          { label: "↓", aria: "Move down", disabled: i === pl.trackIds.length - 1, onClick: () => movePlaylistTrack(pl, i, 1) },
-          { label: "×", aria: "Remove from playlist", onClick: () => removeFromPlaylist(pl, i) },
-        ],
-      }));
+      const p = pl.pending && pl.pending[tid];
+      if (!t && !p) return;
+      const actions = [
+        { label: "↑", aria: "Move up", disabled: i === 0, onClick: () => movePlaylistTrack(pl, i, -1) },
+        { label: "↓", aria: "Move down", disabled: i === pl.trackIds.length - 1, onClick: () => movePlaylistTrack(pl, i, 1) },
+        { label: "×", aria: "Remove from playlist", onClick: () => removeFromPlaylist(pl, i) },
+      ];
+      if (t) {
+        els.plTracks.append(trackRow(t, { onActivate: () => play(t.id, playablePlaylistIds(pl)), actions }));
+      } else {
+        const row = trackRow({
+          id: tid, title: p.title,
+          artist: `${p.artist || "Unknown artist"} · waiting for file`,
+        }, { actions });
+        row.classList.add("pending");
+        els.plTracks.append(row);
+      }
     });
   }
 
@@ -345,7 +359,8 @@
   }
 
   async function removeFromPlaylist(pl, index) {
-    pl.trackIds.splice(index, 1);
+    const [id] = pl.trackIds.splice(index, 1);
+    if (pl.pending) delete pl.pending[id];
     await savePlaylist(pl);
     refreshAll();
   }
@@ -413,6 +428,278 @@
       els.addSheet.hidden = true;
     }
     refreshAll();
+  }
+
+  // ---------- import from music apps (exported files) ----------
+  // Spotify: Exportify CSV, or the JSON playlists in a Spotify data download.
+  // Apple Music: the tab-separated text from "Export Playlist", or Library.xml.
+  // Songs that aren't in the library yet are kept as "waiting" entries in the
+  // playlist, in their original order, and filled in when a matching file is added.
+
+  function openImportSheet() {
+    state.importBatch = [];
+    els.importPreview.replaceChildren();
+    els.importGo.disabled = true;
+    els.importFile.value = "";
+    els.importSheet.hidden = false;
+  }
+
+  async function readText(file) {
+    const buf = await file.arrayBuffer();
+    const b = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+    if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf);
+    if (b[0] === 0xfe && b[1] === 0xff) return new TextDecoder("utf-16be").decode(buf);
+    return new TextDecoder("utf-8").decode(buf);
+  }
+
+  // Returns an array of { name, entries: [{ title, artist }], service }.
+  async function parseImportFile(file) {
+    const text = (await readText(file)).replace(/^﻿/, "");
+    const head = text.trimStart();
+    const name = file.name.replace(/\.[^.]+$/, "");
+    if (head.startsWith("<?xml") || head.startsWith("<plist")) return parsePlist(text);
+    if (head.startsWith("{") || head.startsWith("[")) return parseSpotifyJson(text);
+    const firstLine = head.split(/\r?\n/)[0];
+    if (firstLine.includes("\t")) return [parseAppleText(text, name)];
+    if (firstLine.includes(",")) return [parseSpotifyCsv(text, name)];
+    throw new Error(`Couldn't recognise ${file.name}. Use a Spotify or Apple Music export.`);
+  }
+
+  function parseSpotifyJson(text) {
+    const data = JSON.parse(text);
+    const lists = Array.isArray(data) ? data : (data.playlists || []);
+    const out = [];
+    for (const pl of lists) {
+      const entries = [];
+      for (const it of pl.items || []) {
+        const tr = it && it.track;
+        if (tr && tr.trackName) entries.push({ title: tr.trackName, artist: tr.artistName || "" });
+      }
+      out.push({ name: pl.name || "Spotify playlist", entries, service: "Spotify" });
+    }
+    if (!out.length) throw new Error("No playlists found in that Spotify file.");
+    return out;
+  }
+
+  // Minimal CSV parser that handles quoted fields and line breaks inside quotes.
+  function parseCsv(text) {
+    const rows = [];
+    let row = [];
+    let field = "";
+    let quoted = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (quoted) {
+        if (c === '"') {
+          if (text[i + 1] === '"') { field += '"'; i++; } else { quoted = false; }
+        } else {
+          field += c;
+        }
+      } else if (c === '"') {
+        quoted = true;
+      } else if (c === ",") {
+        row.push(field); field = "";
+      } else if (c === "\n" || c === "\r") {
+        if (c === "\r" && text[i + 1] === "\n") i++;
+        row.push(field); rows.push(row); row = []; field = "";
+      } else {
+        field += c;
+      }
+    }
+    if (field || row.length) { row.push(field); rows.push(row); }
+    return rows.filter((r) => r.some((cell) => cell.trim()));
+  }
+
+  function parseSpotifyCsv(text, name) {
+    const rows = parseCsv(text);
+    const header = (rows.shift() || []).map((h) => h.trim().toLowerCase());
+    const ti = header.indexOf("track name");
+    const ai = header.findIndex((h) => h.startsWith("artist name"));
+    if (ti < 0) throw new Error(`"${name}" doesn't look like a Spotify CSV export.`);
+    const entries = rows
+      .filter((r) => r[ti])
+      .map((r) => ({ title: r[ti].trim(), artist: (r[ai] || "").split(/[;,]/)[0].trim() }));
+    return { name, entries, service: "Spotify" };
+  }
+
+  function parseAppleText(text, name) {
+    const lines = text.split(/\r?\n/).filter((l) => l.trim());
+    const header = (lines.shift() || "").split("\t").map((h) => h.trim().toLowerCase());
+    const ni = header.indexOf("name");
+    const ai = header.indexOf("artist");
+    if (ni < 0) throw new Error(`"${name}" doesn't look like an Apple Music export.`);
+    const entries = lines
+      .map((l) => l.split("\t"))
+      .filter((c) => c[ni] && c[ni].trim())
+      .map((c) => ({ title: c[ni].trim(), artist: (c[ai] || "").trim() }));
+    return { name, entries, service: "Apple Music" };
+  }
+
+  // Converts a plist node (as in Library.xml) into plain JS values.
+  function plistValue(node) {
+    switch (node.tagName) {
+      case "dict": {
+        const o = {};
+        let key = null;
+        for (const c of node.children) {
+          if (c.tagName === "key") key = c.textContent;
+          else if (key !== null) o[key] = plistValue(c);
+        }
+        return o;
+      }
+      case "array": return Array.from(node.children, plistValue);
+      case "true": return true;
+      case "false": return false;
+      default: return node.textContent;
+    }
+  }
+
+  function parsePlist(text) {
+    const doc = new DOMParser().parseFromString(text, "text/xml");
+    const root = doc.querySelector("plist > dict");
+    if (!root) throw new Error("That XML file isn't an Apple Music library.");
+    const lib = plistValue(root);
+    const tracks = lib.Tracks || {};
+    const out = [];
+    for (const pl of lib.Playlists || []) {
+      if (pl.Master || pl.Folder || !Array.isArray(pl["Playlist Items"])) continue;
+      const entries = [];
+      for (const item of pl["Playlist Items"]) {
+        const tr = tracks[String(item["Track ID"])];
+        if (tr && tr.Name) entries.push({ title: tr.Name, artist: tr.Artist || "" });
+      }
+      out.push({ name: pl.Name || "Playlist", entries, service: "Apple Music" });
+    }
+    if (!out.length) throw new Error("No playlists found in that library file.");
+    return out;
+  }
+
+  // Normalises titles and artists so "Song (Remastered)" matches "Song",
+  // accents and punctuation are ignored, and non-Latin text still works.
+  function normText(s) {
+    return (s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
+      .replace(/\[[^\]]*\]|\([^)]*\)/g, " ")
+      .replace(/\b(feat|ft|featuring)\b.*$/, "")
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+  }
+
+  function buildIndex(tracks) {
+    const map = new Map();
+    for (const t of tracks) {
+      const key = normText(t.title);
+      if (!key) continue;
+      if (!map.has(key)) map.set(key, []);
+      map.get(key).push({ track: t, artist: normText(t.artist) });
+    }
+    return map;
+  }
+
+  function findMatch(entry, index) {
+    const cands = index.get(normText(entry.title));
+    if (!cands) return null;
+    const want = normText(entry.artist);
+    const unknown = "unknown artist";
+    if (!want && cands.length === 1) return cands[0].track;
+    const byArtist = cands.find((c) => c.artist !== unknown && want &&
+      (c.artist === want || c.artist.includes(want) || want.includes(c.artist)));
+    if (byArtist) return byArtist.track;
+    const anon = cands.filter((c) => c.artist === unknown);
+    return anon.length === 1 ? anon[0].track : null;
+  }
+
+  // Fills in "waiting" entries from playlists when their songs are now in the library.
+  async function resolvePending() {
+    const index = buildIndex(state.library);
+    for (const pl of state.playlists) {
+      if (!pl.pending) continue;
+      let changed = false;
+      pl.trackIds = pl.trackIds.map((id) => {
+        const p = pl.pending[id];
+        if (!p) return id;
+        const hit = findMatch(p, index);
+        if (!hit) return id;
+        delete pl.pending[id];
+        changed = true;
+        return hit.id;
+      });
+      if (changed) await savePlaylist(pl);
+    }
+  }
+
+  function uniqueName(name) {
+    const taken = new Set(state.playlists.map((p) => p.name));
+    if (!taken.has(name)) return name;
+    let n = 2;
+    while (taken.has(`${name} (${n})`)) n++;
+    return `${name} (${n})`;
+  }
+
+  function renderImportPreview() {
+    els.importPreview.replaceChildren();
+    const index = buildIndex(state.library);
+    state.importBatch.forEach((item) => {
+      const matched = item.entries.filter((e) => findMatch(e, index)).length;
+      const row = document.createElement("label");
+      row.className = "import-row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = item.include;
+      cb.addEventListener("change", () => {
+        item.include = cb.checked;
+        els.importGo.disabled = !state.importBatch.some((x) => x.include);
+      });
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const title = document.createElement("div");
+      title.className = "title";
+      title.textContent = item.name;
+      const sub = document.createElement("div");
+      sub.className = "artist";
+      sub.textContent = `${item.service} · ${matched} of ${item.entries.length} songs in your library`;
+      meta.append(title, sub);
+      row.append(cb, meta);
+      els.importPreview.append(row);
+    });
+    els.importGo.disabled = !state.importBatch.some((x) => x.include);
+  }
+
+  async function commitImport() {
+    const index = buildIndex(state.library);
+    let made = 0, matched = 0, waiting = 0;
+    for (const item of state.importBatch) {
+      if (!item.include) continue;
+      const pl = { id: uid(), name: uniqueName(item.name), trackIds: [], pending: {}, createdAt: Date.now() + made };
+      for (const e of item.entries) {
+        const hit = findMatch(e, index);
+        if (hit) {
+          pl.trackIds.push(hit.id);
+          matched++;
+        } else {
+          const pid = `pending:${uid()}`;
+          pl.trackIds.push(pid);
+          pl.pending[pid] = { title: e.title, artist: e.artist };
+          waiting++;
+        }
+      }
+      await savePlaylist(pl);
+      state.playlists.push(pl);
+      made++;
+    }
+    state.playlists.sort((a, b) => a.createdAt - b.createdAt);
+    state.importBatch = [];
+    els.importSheet.hidden = true;
+    refreshAll();
+    showToast(`Imported ${made} playlist${made === 1 ? "" : "s"}: ${matched} songs matched` +
+      (waiting ? `, ${waiting} waiting for ${waiting === 1 ? "file" : "files"}.` : "."));
+  }
+
+  let toastTimer = null;
+  function showToast(text) {
+    els.toast.textContent = text;
+    els.toast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { els.toast.hidden = true; }, 4500);
   }
 
   // ---------- search ----------
@@ -709,6 +996,23 @@
     els.addClose.addEventListener("click", () => { els.addSheet.hidden = true; });
     els.addNew.addEventListener("click", () => newPlaylistFlow(true));
 
+    els.importOpen.addEventListener("click", openImportSheet);
+    els.importClose.addEventListener("click", () => { els.importSheet.hidden = true; state.importBatch = []; });
+    els.importFile.addEventListener("change", async () => {
+      const files = Array.from(els.importFile.files || []);
+      els.importFile.value = "";
+      for (const f of files) {
+        try {
+          const parsed = await parseImportFile(f);
+          state.importBatch = state.importBatch.concat(parsed.map((p) => ({ ...p, include: true })));
+        } catch (err) {
+          showToast(err.message || `Couldn't read ${f.name}`);
+        }
+      }
+      renderImportPreview();
+    });
+    els.importGo.addEventListener("click", commitImport);
+
     els.miniOpen.addEventListener("click", () => { els.player.hidden = false; });
     els.playerClose.addEventListener("click", () => { els.player.hidden = true; });
     els.queueOpen.addEventListener("click", () => { els.queue.hidden = false; renderQueue(); });
@@ -772,6 +1076,7 @@
       state.library = tracks.sort((x, y) => x.title.localeCompare(y.title));
       state.library.forEach((t) => state.byId.set(t.id, t));
       state.playlists = playlists.sort((a, b) => a.createdAt - b.createdAt);
+      state.playlists.forEach((p) => { p.pending = p.pending || {}; });
     } catch {
       // Storage blocked (private mode, for example): the app still works for this session.
     }

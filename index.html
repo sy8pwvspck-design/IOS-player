@@ -35,6 +35,7 @@
     <!-- Playlists -->
     <main id="view-playlists" class="view" hidden>
       <div class="view-actions">
+        <button id="import-open" class="btn btn-ghost">Import</button>
         <button id="new-playlist" class="btn">New playlist</button>
       </div>
       <p id="playlists-empty" class="empty muted" hidden>No playlists yet. Create one, then add songs from the Songs tab.</p>
@@ -141,6 +142,29 @@
       </div>
       <ul id="add-list" class="track-list"></ul>
     </section>
+
+    <!-- Import sheet -->
+    <section id="import-sheet" class="sheet" hidden aria-label="Import playlists">
+      <header class="sheet-head">
+        <h2>Import playlists</h2>
+        <button id="import-close" class="btn btn-ghost">Cancel</button>
+      </header>
+      <div class="import-help muted">
+        <p><strong>Spotify:</strong> export a playlist as CSV with Exportify (exportify.net), or use the JSON file from your Spotify data download.</p>
+        <p><strong>Apple Music:</strong> export a playlist as text from the Music app (File &gt; Library &gt; Export Playlist), or use the Library.xml file from your library export.</p>
+        <p>Songs you don't have yet are kept in the playlist and filled in when you add those files.</p>
+      </div>
+      <div class="actions">
+        <label class="btn btn-ghost" for="import-file">Choose files</label>
+        <input id="import-file" type="file" accept=".json,.csv,.txt,.xml,.plist,application/json,text/csv,text/plain,text/xml" multiple hidden>
+      </div>
+      <div id="import-preview" class="track-list"></div>
+      <div class="actions">
+        <button id="import-go" class="btn" disabled>Import selected</button>
+      </div>
+    </section>
+
+    <div id="toast" class="toast" role="status" hidden></div>
   </div>
 
   <audio id="audio" preload="metadata"></audio>

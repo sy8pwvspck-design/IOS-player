@@ -22,7 +22,16 @@ A web version of [Mochy Music](https://github.com/realidkroo/Mochy-Music), the o
 - Play a playlist in order, or shuffled
 - Search songs by title or artist, and playlists by name
 
-**Not yet included:** album art and tag reading, drag-to-reorder, synced lyrics, audio effects (equalizer, reverb, crossfade), and the online sources (Spotify, Apple Music, JioSaavn, Navidrome, and others). These are planned for later phases.
+**Phase 3 (done):** import from music apps (from exported files)
+
+- **Spotify:** Exportify CSV exports, or the JSON playlists in a Spotify data download
+- **Apple Music:** the text export from the Music app (Export Playlist), or Library.xml
+- Preview the playlists in a file, choose which to import, and see how many songs match your library
+- Songs you don't have yet are kept in the playlist as "waiting for file" and fill in automatically when you add those files later
+
+Matching ignores case, accents, punctuation, and bracketed text such as "(Remastered)". It works best when your files are named "Artist - Title". Album art and tag reading (planned) will improve matching.
+
+**Not yet included:** album art and tag reading, drag-to-reorder, synced lyrics, audio effects (equalizer, reverb, crossfade), and live connections to Spotify and Apple Music. These are planned for later phases.
 
 ## Running it
 
