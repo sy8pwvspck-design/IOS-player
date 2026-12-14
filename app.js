@@ -40,6 +40,9 @@
     plClose: $("playlist-close"), plPlay: $("playlist-play"), plShuffle: $("playlist-shuffle"),
     plRename: $("playlist-rename"), plDelete: $("playlist-delete"), plTracks: $("playlist-tracks"),
     addSheet: $("add-sheet"), addList: $("add-list"), addClose: $("add-close"), addNew: $("add-new"),
+    lyricsOpen: $("lyrics-open"), lyricsSheet: $("lyrics-sheet"), lyricsClose: $("lyrics-close"),
+    lyricsBody: $("lyrics-body"), lyricEarlier: $("lyric-earlier"), lyricLater: $("lyric-later"),
+    lyricDelay: $("lyric-delay"), lyricsFind: $("lyrics-find"), lyricsFile: $("lyrics-file"),
     importOpen: $("import-open"), importSheet: $("import-sheet"), importClose: $("import-close"),
     importFile: $("import-file"), importPreview: $("import-preview"), importGo: $("import-go"),
     toast: $("toast"),
@@ -64,6 +67,7 @@
     openPlaylistId: null,
     addTrackId: null,
     importBatch: [],      // parsed playlists waiting to be confirmed: [{ name, entries, service, include }]
+    lyricIndex: -1,       // line highlighted in the lyrics sheet
   };
 
   // ---------- preferences (localStorage, best effort) ----------
@@ -151,8 +155,10 @@
 
   // Only the stored fields go to IndexedDB (object URLs are per session).
   function persistable(t) {
-    const { id, title, artist, album, blob, cover, accent, tagsRead } = t;
-    return { id, title, artist, album, blob, cover, accent, tagsRead };
+    const { id, title, artist, album, blob, cover, accent, tagsRead, duration,
+      lyrics, lyricsSource, lyricsChecked, lyricDelay } = t;
+    return { id, title, artist, album, blob, cover, accent, tagsRead, duration,
+      lyrics, lyricsSource, lyricsChecked, lyricDelay };
   }
 
   // Sets the player's accent colour from the current song's artwork.
@@ -250,6 +256,7 @@
     if (tags.artist) t.artist = tags.artist;
     if (tags.album) t.album = tags.album;
     if (tags.cover) t.cover = tags.cover;
+    if (tags.lyrics && !t.lyrics) { t.lyrics = tags.lyrics; t.lyricsSource = "tags"; }
     if (t.cover) {
       t.coverUrl = URL.createObjectURL(t.cover);
       t.accent = await window.MochyTags.accentFromBlob(t.cover);
@@ -752,6 +759,141 @@
     toastTimer = setTimeout(() => { els.toast.hidden = true; }, 4500);
   }
 
+  // ---------- lyrics ----------
+  // Lyrics come from the file's tags, an imported .lrc file, or LRCLIB. They are
+  // kept with the song, so they work offline once found.
+
+  function syncedLines(t) {
+    if (!t || !t.lyrics) return null;
+    if (t._lyricsSource !== t.lyrics) {
+      t._lines = window.MochyLyrics.parseLrc(t.lyrics);
+      t._lyricsSource = t.lyrics;
+    }
+    return t._lines;
+  }
+
+  function renderLyrics() {
+    const t = current();
+    els.lyricsBody.replaceChildren();
+    state.lyricIndex = -1;
+    els.lyricDelay.textContent = `Delay ${((t && t.lyricDelay) || 0).toFixed(1)}s`;
+
+    if (!t) {
+      els.lyricsBody.append(lyricsEmpty("Play a song to see its lyrics."));
+      return;
+    }
+    const lines = syncedLines(t);
+    if (lines) {
+      lines.forEach((line) => {
+        const p = document.createElement("p");
+        p.className = "lyric-line";
+        p.textContent = line.text || "♪";
+        p.addEventListener("click", () => {
+          els.audio.currentTime = Math.max(0, line.time + (t.lyricDelay || 0));
+        });
+        els.lyricsBody.append(p);
+      });
+      highlightLyric(true);
+    } else if (t.lyrics) {
+      const wrap = document.createElement("div");
+      wrap.className = "lyrics-plain";
+      for (const para of t.lyrics.split(/\n\s*\n/)) {
+        if (!para.trim()) continue;
+        const p = document.createElement("p");
+        p.textContent = para.trim();
+        wrap.append(p);
+      }
+      els.lyricsBody.append(wrap);
+    } else {
+      const note = navigator.onLine
+        ? "No lyrics for this song yet. Try Find online, or import an .lrc file."
+        : "No lyrics saved for this song. Connect to find them online, or import an .lrc file.";
+      els.lyricsBody.append(lyricsEmpty(note));
+    }
+  }
+
+  function lyricsEmpty(text) {
+    const p = document.createElement("p");
+    p.className = "lyrics-empty";
+    p.textContent = text;
+    return p;
+  }
+
+  // Marks the line for the current playback position, and keeps it in view.
+  function highlightLyric(force = false) {
+    if (els.lyricsSheet.hidden) return;
+    const t = current();
+    const lines = syncedLines(t);
+    if (!lines) return;
+    const idx = window.MochyLyrics.currentIndex(lines, els.audio.currentTime - (t.lyricDelay || 0));
+    if (idx === state.lyricIndex && !force) return;
+    const nodes = els.lyricsBody.querySelectorAll(".lyric-line");
+    if (nodes[state.lyricIndex]) nodes[state.lyricIndex].classList.remove("current");
+    state.lyricIndex = idx;
+    const node = nodes[idx];
+    if (node) {
+      node.classList.add("current");
+      node.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }
+
+  async function setLyricDelay(delta) {
+    const t = current();
+    if (!t) return;
+    t.lyricDelay = Math.round(((t.lyricDelay || 0) + delta) * 10) / 10;
+    els.lyricDelay.textContent = `Delay ${t.lyricDelay.toFixed(1)}s`;
+    highlightLyric(true);
+    await dbPut(TRACKS, persistable(t));
+  }
+
+  async function importLyricsFile(file) {
+    const t = current();
+    if (!t) return;
+    const text = (await readText(file)).replace(/^﻿/, "").trim();
+    if (!text) { showToast("That file is empty."); return; }
+    t.lyrics = text;
+    t.lyricsSource = "file";
+    t.lyricsChecked = true;
+    await dbPut(TRACKS, persistable(t));
+    renderLyrics();
+    showToast(syncedLines(t) ? "Synced lyrics imported." : "Lyrics imported (no timings found).");
+  }
+
+  // Looks the current song up on LRCLIB. `quiet` runs it automatically, without messages.
+  async function findLyricsOnline(t, { quiet = false } = {}) {
+    if (!navigator.onLine) {
+      if (!quiet) showToast("You're offline. Connect to look up lyrics.");
+      return;
+    }
+    if (!quiet) showToast("Looking up lyrics…");
+    try {
+      const result = await window.MochyLyrics.fetchLrclib({
+        title: t.title, artist: t.artist, album: t.album, duration: t.duration,
+      });
+      if (result && result.lyrics) {
+        t.lyrics = result.lyrics;
+        t.lyricsSource = "lrclib";
+      }
+      t.lyricsChecked = true;
+      await dbPut(TRACKS, persistable(t));
+      if (current() === t && !els.lyricsSheet.hidden) renderLyrics();
+      if (!quiet) showToast(result && result.lyrics ? "Lyrics found." : "No lyrics found for this song.");
+    } catch {
+      if (!quiet) showToast("Couldn't reach the lyrics service. Try again later.");
+    }
+  }
+
+  function maybeFetchLyrics(t) {
+    if (t.lyrics || t.lyricsChecked) return;
+    findLyricsOnline(t, { quiet: true });
+  }
+
+  function openLyrics() {
+    if (!current()) { showToast("Play a song to see its lyrics."); return; }
+    els.lyricsSheet.hidden = false;
+    renderLyrics();
+  }
+
   // ---------- search ----------
   function renderSearch() {
     const q = els.search.value.trim().toLowerCase();
@@ -836,6 +978,8 @@
     updateChrome();
     refreshAll();
     updateMediaSession();
+    if (!els.lyricsSheet.hidden) renderLyrics();
+    maybeFetchLyrics(t);
   }
 
   function stop() {
@@ -1065,6 +1209,20 @@
     });
     els.importGo.addEventListener("click", commitImport);
 
+    els.lyricsOpen.addEventListener("click", openLyrics);
+    els.lyricsClose.addEventListener("click", () => { els.lyricsSheet.hidden = true; });
+    els.lyricEarlier.addEventListener("click", () => setLyricDelay(-0.5));
+    els.lyricLater.addEventListener("click", () => setLyricDelay(0.5));
+    els.lyricsFind.addEventListener("click", () => {
+      const t = current();
+      if (t) findLyricsOnline(t);
+    });
+    els.lyricsFile.addEventListener("change", async () => {
+      const file = els.lyricsFile.files && els.lyricsFile.files[0];
+      els.lyricsFile.value = "";
+      if (file) await importLyricsFile(file);
+    });
+
     els.miniOpen.addEventListener("click", () => { els.player.hidden = false; });
     els.playerClose.addEventListener("click", () => { els.player.hidden = true; });
     els.queueOpen.addEventListener("click", () => { els.queue.hidden = false; renderQueue(); });
@@ -1100,12 +1258,17 @@
     a.addEventListener("play", updateChrome);
     a.addEventListener("pause", updateChrome);
     a.addEventListener("ended", () => next(true));
-    a.addEventListener("loadedmetadata", () => { els.timeTotal.textContent = fmt(a.duration); });
+    a.addEventListener("loadedmetadata", () => {
+      els.timeTotal.textContent = fmt(a.duration);
+      const t = current();
+      if (t && isFinite(a.duration)) t.duration = a.duration;
+    });
     a.addEventListener("timeupdate", () => {
       if (!state.seeking && isFinite(a.duration)) {
         els.seek.value = String(Math.round((a.currentTime / a.duration) * 1000));
         els.timeNow.textContent = fmt(a.currentTime);
       }
+      highlightLyric();
     });
     a.addEventListener("error", () => {
       // Unplayable file: skip to the next track instead of stalling.

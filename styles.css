@@ -88,6 +88,22 @@ html, body {
 .import-row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); flex: none; }
 .import-row .meta { flex: 1; min-width: 0; }
 
+.head-actions { display: flex; align-items: center; gap: 8px; }
+
+.lyric-tools {
+  display: flex; align-items: center; justify-content: center; gap: 12px;
+  padding: 0 16px 12px; font-size: 14px; font-variant-numeric: tabular-nums;
+}
+.lyrics-body { padding: 8px 24px 24px; }
+.lyric-line {
+  font-size: 22px; line-height: 1.4; padding: 8px 0; color: var(--muted);
+  cursor: pointer; transition: color 200ms ease, transform 200ms ease;
+  transform-origin: left center;
+}
+.lyric-line.current { color: var(--text); font-weight: 700; transform: scale(1.02); }
+.lyrics-plain p { font-size: 18px; line-height: 1.6; white-space: pre-wrap; margin: 0 0 16px; }
+.lyrics-empty { text-align: center; color: var(--muted); padding: 32px 16px; }
+
 .toast {
   position: fixed; left: 16px; right: 16px;
   bottom: calc(env(safe-area-inset-bottom) + 84px);

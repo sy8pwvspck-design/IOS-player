@@ -40,11 +40,48 @@
   // ---------- ID3v2 ----------
   const syncsafe = (b) => (b[0] << 21) | (b[1] << 14) | (b[2] << 7) | b[3];
 
+  // USLT: unsynchronised lyrics. Layout: encoding, language (3), descriptor, text.
+  function uslt(body) {
+    const enc = body[0];
+    const end = findTerminator(body, enc, 4);
+    const start = end + (enc === 1 || enc === 2 ? 2 : 1);
+    return decodeText(body.subarray(start), enc).replace(/\0+$/, "");
+  }
+
+  // SYLT: synchronised lyrics. Only millisecond timestamps are used (format 2);
+  // they become LRC lines so the same parser handles them.
+  function sylt(body) {
+    const enc = body[0];
+    if (body[4] !== 2) return null; // timestamp format byte: 2 = milliseconds
+    const wide = enc === 1 || enc === 2;
+    const term = wide ? 2 : 1;
+    let p = findTerminator(body, enc, 6) + term; // skip the descriptor
+    const dv = view(body);
+    const lines = [];
+    while (p < body.length) {
+      const end = findTerminator(body, enc, p);
+      const text = clean(decodeText(body.subarray(p, end), enc));
+      p = end + term;
+      if (p + 4 > body.length) break;
+      const ms = dv.getUint32(p);
+      p += 4;
+      const minutes = Math.floor(ms / 60000);
+      const seconds = ((ms % 60000) / 1000).toFixed(2).padStart(5, "0");
+      lines.push(`[${String(minutes).padStart(2, "0")}:${seconds}]${text}`);
+    }
+    return lines.length ? lines.join("\n") : null;
+  }
+
+  // Lyrics with timestamps are kept as synced; anything else is plain text.
+  const lyricsKind = (text) => (/\[\d{1,3}:\d{2}/.test(text) ? "synced" : "plain");
+
   function readId3Frame(id, body, tags) {
     const textFrame = () => clean(decodeText(body.subarray(1), body[0]));
     if (id === "TIT2" || id === "TT2") tags.title ||= textFrame();
     else if (id === "TPE1" || id === "TP1") tags.artist ||= textFrame();
     else if (id === "TALB" || id === "TAL") tags.album ||= textFrame();
+    else if (id === "SYLT") { const s = sylt(body); if (s) tags.synced ||= s; }
+    else if (id === "USLT") { const u = uslt(body).trim(); if (u) tags.plain ||= u; }
     else if (id === "APIC") {
       const enc = body[0];
       let p = 1;
@@ -108,6 +145,10 @@
       if (key === "TITLE") tags.title ||= value;
       else if (key === "ARTIST") tags.artist ||= value;
       else if (key === "ALBUM") tags.album ||= value;
+      else if (key === "LYRICS" || key === "UNSYNCEDLYRICS") {
+        const text = entry.slice(eq + 1).trim();
+        if (text) tags[lyricsKind(text)] ||= text;
+      }
     }
   }
 
@@ -214,6 +255,10 @@
       if (item.type === "©nam") tags.title ||= clean(utf8.decode(value));
       else if (item.type === "©ART") tags.artist ||= clean(utf8.decode(value));
       else if (item.type === "©alb") tags.album ||= clean(utf8.decode(value));
+      else if (item.type === "©lyr") {
+        const text = utf8.decode(value).replace(/\0+$/, "").trim();
+        if (text) tags[lyricsKind(text)] ||= text;
+      }
       else if (item.type === "covr" && value.length && !tags.cover) {
         tags.cover = { mime: flags === 14 ? "image/png" : "image/jpeg", data: value };
       }
@@ -227,6 +272,8 @@
     try {
       const tags = (await readId3(file)) || (await readFlac(file)) || (await readMp4(file)) || {};
       const out = { title: tags.title, artist: tags.artist, album: tags.album };
+      const lyrics = tags.synced || tags.plain;
+      if (lyrics) out.lyrics = lyrics;
       if (tags.cover) out.cover = new Blob([tags.cover.data], { type: tags.cover.mime });
       return out;
     } catch {

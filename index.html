@@ -75,7 +75,10 @@
         <header class="player-head">
           <button id="player-close" class="icon-btn" aria-label="Close player">&#8964;</button>
           <span class="muted">Now playing</span>
-          <button id="queue-open" class="icon-btn" aria-label="Show queue">&#9776;</button>
+          <div class="head-actions">
+            <button id="lyrics-open" class="chip">Lyrics</button>
+            <button id="queue-open" class="icon-btn" aria-label="Show queue">&#9776;</button>
+          </div>
         </header>
 
         <div class="cover cover-lg" id="cover"></div>
@@ -113,6 +116,25 @@
         <button id="queue-close" class="btn btn-ghost">Done</button>
       </header>
       <ul id="queue-list" class="track-list"></ul>
+    </section>
+
+    <!-- Lyrics sheet -->
+    <section id="lyrics-sheet" class="sheet" hidden aria-label="Lyrics">
+      <header class="sheet-head">
+        <h2>Lyrics</h2>
+        <button id="lyrics-close" class="btn btn-ghost">Done</button>
+      </header>
+      <div class="lyric-tools">
+        <button id="lyric-earlier" class="chip" aria-label="Show lyrics earlier">Earlier</button>
+        <span id="lyric-delay" class="muted">Delay 0.0s</span>
+        <button id="lyric-later" class="chip" aria-label="Show lyrics later">Later</button>
+      </div>
+      <div id="lyrics-body" class="lyrics-body"></div>
+      <div class="actions">
+        <button id="lyrics-find" class="btn btn-ghost">Find online</button>
+        <label class="btn btn-ghost" for="lyrics-file">Import .lrc</label>
+        <input id="lyrics-file" type="file" accept=".lrc,.txt,text/plain" hidden>
+      </div>
     </section>
 
     <!-- Playlist sheet -->
@@ -169,6 +191,7 @@
 
   <audio id="audio" preload="metadata"></audio>
   <script src="tags.js" defer></script>
+  <script src="lyrics.js" defer></script>
   <script src="app.js" defer></script>
 </body>
 </html>
