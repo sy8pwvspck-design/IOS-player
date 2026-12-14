@@ -143,8 +143,28 @@
     for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     return h % 360;
   }
+  // Cover art when the song has it, otherwise a gradient unique to the song.
   function coverGradient(t) {
+    if (t.coverUrl) return `url("${t.coverUrl}") center / cover no-repeat`;
     return `linear-gradient(135deg, hsl(${hueFor(t.title)} 60% 35%), hsl(${hueFor(t.artist)} 70% 55%))`;
+  }
+
+  // Only the stored fields go to IndexedDB (object URLs are per session).
+  function persistable(t) {
+    const { id, title, artist, album, blob, cover, accent, tagsRead } = t;
+    return { id, title, artist, album, blob, cover, accent, tagsRead };
+  }
+
+  // Sets the player's accent colour from the current song's artwork.
+  function applyAccent(t) {
+    const root = document.documentElement.style;
+    if (t && t.accent) {
+      root.setProperty("--accent", t.accent.color);
+      root.setProperty("--accent-ink", t.accent.ink);
+    } else {
+      root.removeProperty("--accent");
+      root.removeProperty("--accent-ink");
+    }
   }
   function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
 
@@ -213,13 +233,43 @@
     for (const file of files) {
       if (!file.type.startsWith("audio/") && !/\.(mp3|m4a|aac|flac|ogg|opus|wav)$/i.test(file.name)) continue;
       const { title, artist } = parseName(file.name);
-      const t = { id: uid(), title, artist, blob: file };
-      await dbPut(TRACKS, t);
+      const t = { id: uid(), title, artist, blob: file, tagsRead: false };
+      await enrichTrack(t);
+      await dbPut(TRACKS, persistable(t));
       state.library.push(t);
       state.byId.set(t.id, t);
     }
     await resolvePending();
     refreshAll();
+  }
+
+  // Reads title, artist, album, and cover from the file, and derives the accent colour.
+  async function enrichTrack(t) {
+    const tags = await window.MochyTags.read(t.blob);
+    if (tags.title) t.title = tags.title;
+    if (tags.artist) t.artist = tags.artist;
+    if (tags.album) t.album = tags.album;
+    if (tags.cover) t.cover = tags.cover;
+    if (t.cover) {
+      t.coverUrl = URL.createObjectURL(t.cover);
+      t.accent = await window.MochyTags.accentFromBlob(t.cover);
+    }
+    t.tagsRead = true;
+  }
+
+  // Reads tags for songs imported before tag reading existed.
+  async function scanTags() {
+    let done = 0;
+    for (const t of state.library) {
+      if (t.tagsRead) continue;
+      await enrichTrack(t);
+      await dbPut(TRACKS, persistable(t));
+      if (++done % 10 === 0) refreshAll();
+    }
+    if (done) {
+      await resolvePending();
+      refreshAll();
+    }
   }
 
   async function removeTrack(id) {
@@ -782,6 +832,7 @@
     els.seek.value = 0;
     els.timeNow.textContent = "0:00";
     if (autoplay) els.audio.play().catch(() => {});
+    applyAccent(t);
     updateChrome();
     refreshAll();
     updateMediaSession();
@@ -796,6 +847,7 @@
     state.index = -1;
     state.order = [];
     state.context = [];
+    applyAccent(null);
     updateChrome();
     refreshAll();
   }
@@ -907,8 +959,8 @@
       els.title.textContent = t.title;
       els.artist.textContent = t.artist;
       els.cover.style.background = coverGradient(t);
-      els.playerBg.style.background =
-        `radial-gradient(circle at 30% 20%, hsl(${hueFor(t.title)} 70% 45%), transparent 60%)`;
+      const glow = t.accent ? t.accent.color : `hsl(${hueFor(t.title)} 70% 45%)`;
+      els.playerBg.style.background = `radial-gradient(circle at 30% 20%, ${glow}, transparent 60%)`;
     }
 
     els.shuffle.setAttribute("aria-pressed", String(state.shuffle));
@@ -1074,7 +1126,10 @@
     try {
       const [tracks, playlists] = await Promise.all([dbAll(TRACKS), dbAll(PLAYLISTS)]);
       state.library = tracks.sort((x, y) => x.title.localeCompare(y.title));
-      state.library.forEach((t) => state.byId.set(t.id, t));
+      state.library.forEach((t) => {
+        state.byId.set(t.id, t);
+        if (t.cover) t.coverUrl = URL.createObjectURL(t.cover);
+      });
       state.playlists = playlists.sort((a, b) => a.createdAt - b.createdAt);
       state.playlists.forEach((p) => { p.pending = p.pending || {}; });
     } catch {
@@ -1082,6 +1137,7 @@
     }
     els.audio.volume = state.volume;
     showTab("songs");
+    scanTags();
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("sw.js").catch(() => {});
     }

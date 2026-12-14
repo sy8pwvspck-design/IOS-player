@@ -31,7 +31,13 @@ A web version of [Mochy Music](https://github.com/realidkroo/Mochy-Music), the o
 
 Matching ignores case, accents, punctuation, and bracketed text such as "(Remastered)". It works best when your files are named "Artist - Title". Album art and tag reading (planned) will improve matching.
 
-**Not yet included:** album art and tag reading, drag-to-reorder, synced lyrics, audio effects (equalizer, reverb, crossfade), and live connections to Spotify and Apple Music. These are planned for later phases.
+**Phase 4 (done):** song details
+
+- Reads title, artist, and album from inside MP3 (ID3), FLAC, and M4A/AAC files
+- Shows each song's cover art, with a colour taken from the artwork that tints the player
+- Reads tags for songs added earlier when the app opens
+
+**Not yet included:** drag-to-reorder, synced lyrics, audio effects (equalizer, reverb, crossfade), and live connections to Spotify and Apple Music. These are planned for later phases.
 
 ## Running it
 
