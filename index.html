@@ -11,17 +11,47 @@
 <body>
   <div id="app">
     <header class="topbar">
-      <h1>Mochy</h1>
-      <label class="btn btn-ghost" for="file-input">+ Add music</label>
-      <input id="file-input" type="file" accept="audio/*" multiple hidden>
+      <div class="topbar-row">
+        <h1>Mochy</h1>
+        <label class="btn btn-ghost" for="file-input">+ Add music</label>
+        <input id="file-input" type="file" accept="audio/*" multiple hidden>
+      </div>
+      <nav class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="songs" aria-selected="true">Songs</button>
+        <button class="tab" role="tab" data-tab="playlists" aria-selected="false">Playlists</button>
+        <button class="tab" role="tab" data-tab="search" aria-selected="false">Search</button>
+      </nav>
     </header>
 
-    <main id="library" class="library">
+    <!-- Songs -->
+    <main id="view-songs" class="view">
       <div id="empty" class="empty" hidden>
         <p>No music yet.</p>
         <p class="muted">Tap <strong>+ Add music</strong> to import audio files from this device.</p>
       </div>
       <ul id="track-list" class="track-list"></ul>
+    </main>
+
+    <!-- Playlists -->
+    <main id="view-playlists" class="view" hidden>
+      <div class="view-actions">
+        <button id="new-playlist" class="btn">New playlist</button>
+      </div>
+      <p id="playlists-empty" class="empty muted" hidden>No playlists yet. Create one, then add songs from the Songs tab.</p>
+      <ul id="playlist-list" class="track-list"></ul>
+    </main>
+
+    <!-- Search -->
+    <main id="view-search" class="view" hidden>
+      <div class="search">
+        <input id="search" type="search" placeholder="Songs, artists and playlists" aria-label="Search" autocomplete="off">
+      </div>
+      <p id="search-hint" class="empty muted">Type to search your songs, artists and playlists.</p>
+      <h3 id="search-playlists-head" class="section-head" hidden>Playlists</h3>
+      <ul id="search-playlists" class="track-list" hidden></ul>
+      <h3 id="search-songs-head" class="section-head" hidden>Songs</h3>
+      <ul id="search-songs" class="track-list" hidden></ul>
+      <p id="search-none" class="empty muted" hidden>No matches.</p>
     </main>
 
     <!-- Mini player -->
@@ -82,6 +112,34 @@
         <button id="queue-close" class="btn btn-ghost">Done</button>
       </header>
       <ul id="queue-list" class="track-list"></ul>
+    </section>
+
+    <!-- Playlist sheet -->
+    <section id="playlist-sheet" class="sheet" hidden aria-label="Playlist">
+      <header class="sheet-head">
+        <h2 id="playlist-name"></h2>
+        <button id="playlist-close" class="btn btn-ghost">Done</button>
+      </header>
+      <p id="playlist-count" class="muted sheet-sub"></p>
+      <div class="actions">
+        <button id="playlist-play" class="btn">Play</button>
+        <button id="playlist-shuffle" class="btn btn-ghost">Shuffle</button>
+        <button id="playlist-rename" class="btn btn-ghost">Rename</button>
+        <button id="playlist-delete" class="btn btn-danger">Delete</button>
+      </div>
+      <ul id="playlist-tracks" class="track-list"></ul>
+    </section>
+
+    <!-- Add-to-playlist sheet -->
+    <section id="add-sheet" class="sheet" hidden aria-label="Add to playlist">
+      <header class="sheet-head">
+        <h2>Add to playlist</h2>
+        <button id="add-close" class="btn btn-ghost">Cancel</button>
+      </header>
+      <div class="actions">
+        <button id="add-new" class="btn">New playlist</button>
+      </div>
+      <ul id="add-list" class="track-list"></ul>
     </section>
   </div>
 

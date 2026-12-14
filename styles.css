@@ -40,11 +40,42 @@ html, body {
 
 .topbar {
   position: sticky; top: 0; z-index: 5;
-  display: flex; align-items: center; justify-content: space-between;
-  padding: calc(env(safe-area-inset-top) + 12px) 16px 12px;
+  padding: calc(env(safe-area-inset-top) + 12px) 16px 8px;
   background: var(--bg);
 }
+.topbar-row {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;
+}
 .topbar h1 { margin: 0; font-size: 28px; font-weight: 700; }
+
+.tabs { display: flex; gap: 8px; }
+.tab {
+  flex: 1; border: 0; padding: 8px 10px; border-radius: 999px; cursor: pointer;
+  background: var(--surface-2); color: var(--muted); font: inherit; font-weight: 600;
+}
+.tab.on { background: var(--accent); color: var(--accent-ink); }
+
+.view { padding-top: 8px; }
+.view-actions { display: flex; justify-content: flex-end; padding: 0 16px 8px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 12px; }
+.sheet-sub { margin: -6px 16px 12px; }
+.section-head { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 16px 6px; }
+
+.search { padding: 0 16px 8px; }
+.search input {
+  width: 100%; padding: 12px 14px; border-radius: 12px; border: 0;
+  background: var(--surface-2); color: var(--text); font: inherit; font-size: 16px;
+}
+
+.btn-danger { background: #c0392b; color: #fff; }
+
+.row-btn {
+  border: 0; background: var(--surface-2); color: var(--text); cursor: pointer;
+  width: 34px; height: 34px; border-radius: 50%; font-size: 16px; flex: none;
+}
+.row-btn:disabled { opacity: .35; cursor: default; }
+
+.muted-row { opacity: .5; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center;

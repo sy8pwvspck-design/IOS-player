@@ -1,14 +1,16 @@
-// Mochy Web Player — phase 1: core player and library.
-// Local audio files are stored in this browser (IndexedDB) and played with the
-// native <audio> element. Mochy's behaviour is followed where the Android app
-// defines it: previous restarts a track after 3 s, holding next/previous
-// changes speed (2x / 0.5x) until released, and repeat/shuffle work as in the app.
+// Mochy Web Player — phases 1 and 2: library, playlists and search.
+// Audio files and playlists are stored in this browser (IndexedDB) and played with
+// the native <audio> element. Mochy's behaviour is followed where the Android app
+// defines it: previous restarts a track after 3 s, holding next/previous changes
+// speed (2x / 0.5x) until released, and repeat/shuffle work as in the app.
 
 (() => {
   "use strict";
 
   const DB_NAME = "mochy-web";
-  const STORE = "tracks";
+  const DB_VERSION = 2;
+  const TRACKS = "tracks";
+  const PLAYLISTS = "playlists";
   const PREFS_KEY = "mochy-web-prefs";
   const RESTART_THRESHOLD = 3;      // seconds before "previous" restarts the track
   const HOLD_DELAY = 300;           // ms a press must last to count as a hold
@@ -17,7 +19,13 @@
 
   const $ = (id) => document.getElementById(id);
   const els = {
-    fileInput: $("file-input"), trackList: $("track-list"), empty: $("empty"),
+    fileInput: $("file-input"), tabs: document.querySelectorAll(".tab"),
+    viewSongs: $("view-songs"), viewPlaylists: $("view-playlists"), viewSearch: $("view-search"),
+    trackList: $("track-list"), empty: $("empty"),
+    newPlaylist: $("new-playlist"), playlistList: $("playlist-list"), playlistsEmpty: $("playlists-empty"),
+    search: $("search"), searchHint: $("search-hint"), searchNone: $("search-none"),
+    searchPlaylistsHead: $("search-playlists-head"), searchPlaylists: $("search-playlists"),
+    searchSongsHead: $("search-songs-head"), searchSongs: $("search-songs"),
     mini: $("mini"), miniOpen: $("mini-open"), miniCover: $("mini-cover"),
     miniTitle: $("mini-title"), miniArtist: $("mini-artist"),
     miniToggle: $("mini-toggle"), miniNext: $("mini-next"),
@@ -28,12 +36,17 @@
     repeat: $("repeat"), volume: $("volume"),
     queue: $("queue"), queueOpen: $("queue-open"), queueClose: $("queue-close"),
     queueList: $("queue-list"), audio: $("audio"),
+    plSheet: $("playlist-sheet"), plName: $("playlist-name"), plCount: $("playlist-count"),
+    plClose: $("playlist-close"), plPlay: $("playlist-play"), plShuffle: $("playlist-shuffle"),
+    plRename: $("playlist-rename"), plDelete: $("playlist-delete"), plTracks: $("playlist-tracks"),
+    addSheet: $("add-sheet"), addList: $("add-list"), addClose: $("add-close"), addNew: $("add-new"),
   };
 
   // ---------- state ----------
   const state = {
-    library: [],          // [{ id, title, artist, blob }] in import order
+    library: [],          // [{ id, title, artist, blob }]
     byId: new Map(),
+    playlists: [],        // [{ id, name, trackIds, createdAt }]
     context: [],          // ids the current playback came from (unshuffled)
     order: [],            // ids in play order (shuffled when shuffle is on)
     index: -1,            // position in order
@@ -44,6 +57,9 @@
     seeking: false,
     holdTimer: null,
     holding: null,        // null | "next" | "prev"
+    tab: "songs",
+    openPlaylistId: null,
+    addTrackId: null,
   };
 
   // ---------- preferences (localStorage, best effort) ----------
@@ -64,40 +80,35 @@
   }
 
   // ---------- IndexedDB ----------
-  function openDb() {
-    return new Promise((resolve, reject) => {
-      const req = indexedDB.open(DB_NAME, 1);
-      req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: "id" });
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
+  let dbPromise = null;
+  function db() {
+    if (!dbPromise) {
+      dbPromise = new Promise((resolve, reject) => {
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = () => {
+          const d = req.result;
+          if (!d.objectStoreNames.contains(TRACKS)) d.createObjectStore(TRACKS, { keyPath: "id" });
+          if (!d.objectStoreNames.contains(PLAYLISTS)) d.createObjectStore(PLAYLISTS, { keyPath: "id" });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    return dbPromise;
   }
-  async function dbAll() {
-    const db = await openDb();
+  async function dbRun(store, mode, fn) {
+    const d = await db();
     return new Promise((resolve, reject) => {
-      const req = db.transaction(STORE).objectStore(STORE).getAll();
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-  }
-  async function dbPut(track) {
-    const db = await openDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, "readwrite");
-      tx.objectStore(STORE).put(track);
-      tx.oncomplete = () => resolve();
+      const tx = d.transaction(store, mode);
+      const req = fn(tx.objectStore(store));
+      tx.oncomplete = () => resolve(req ? req.result : undefined);
       tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
     });
   }
-  async function dbDelete(id) {
-    const db = await openDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, "readwrite");
-      tx.objectStore(STORE).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  }
+  const dbAll = (store) => dbRun(store, "readonly", (s) => s.getAll());
+  const dbPut = (store, value) => dbRun(store, "readwrite", (s) => s.put(value));
+  const dbDelete = (store, id) => dbRun(store, "readwrite", (s) => s.delete(id));
 
   // ---------- helpers ----------
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
@@ -121,40 +132,76 @@
     return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
   }
 
-  // A stable hue per track gives each track its own background colour until
+  // A stable hue per track gives each track its own colour until
   // artwork colour extraction arrives in a later phase.
   function hueFor(str) {
     let h = 0;
     for (const ch of str) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
     return h % 360;
   }
+  function coverGradient(t) {
+    return `linear-gradient(135deg, hsl(${hueFor(t.title)} 60% 35%), hsl(${hueFor(t.artist)} 70% 55%))`;
+  }
+  function plural(n, word) { return `${n} ${word}${n === 1 ? "" : "s"}`; }
 
   function track(id) { return state.byId.get(id); }
   function currentId() { return state.order[state.index]; }
   function current() { return track(currentId()); }
+  function playlistById(id) { return state.playlists.find((p) => p.id === id); }
 
-  // ---------- library ----------
-  function renderLibrary() {
+  // A row for a track, with optional action buttons and a tap handler.
+  function trackRow(t, { actions = [], onActivate } = {}) {
+    const li = document.createElement("li");
+    li.dataset.id = t.id;
+    if (t.id === currentId()) li.classList.add("current");
+
+    const cover = document.createElement("div");
+    cover.className = "cover cover-md";
+    cover.style.background = coverGradient(t);
+
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = t.title;
+    const artist = document.createElement("div");
+    artist.className = "artist";
+    artist.textContent = t.artist;
+    meta.append(title, artist);
+
+    li.append(cover, meta);
+    for (const a of actions) {
+      const b = document.createElement("button");
+      b.className = "row-btn";
+      b.textContent = a.label;
+      b.setAttribute("aria-label", a.aria);
+      b.disabled = !!a.disabled;
+      b.addEventListener("click", (e) => { e.stopPropagation(); a.onClick(); });
+      li.append(b);
+    }
+    if (onActivate) li.addEventListener("click", onActivate);
+    return li;
+  }
+
+  function emptyItem(text) {
+    const p = document.createElement("p");
+    p.className = "queue-empty";
+    p.textContent = text;
+    return p;
+  }
+
+  // ---------- library (songs) ----------
+  function renderSongs() {
     els.trackList.replaceChildren();
     els.empty.hidden = state.library.length > 0;
     for (const t of state.library) {
-      const li = document.createElement("li");
-      li.dataset.id = t.id;
-      if (t.id === currentId()) li.classList.add("current");
-      li.innerHTML = `
-        <div class="cover cover-md"></div>
-        <div class="meta"><div class="title"></div><div class="artist"></div></div>
-        <button class="remove" aria-label="Remove">&times;</button>`;
-      li.querySelector(".title").textContent = t.title;
-      li.querySelector(".artist").textContent = t.artist;
-      li.querySelector(".cover").style.background =
-        `linear-gradient(135deg, hsl(${hueFor(t.title)} 60% 35%), hsl(${hueFor(t.artist)} 70% 55%))`;
-      li.addEventListener("click", (e) => {
-        if (e.target.closest(".remove")) return;
-        play(t.id, state.library.map((x) => x.id));
-      });
-      li.querySelector(".remove").addEventListener("click", () => removeTrack(t.id));
-      els.trackList.appendChild(li);
+      els.trackList.append(trackRow(t, {
+        onActivate: () => play(t.id, state.library.map((x) => x.id)),
+        actions: [
+          { label: "+", aria: "Add to playlist", onClick: () => openAddSheet(t.id) },
+          { label: "×", aria: "Remove from library", onClick: () => removeTrack(t.id) },
+        ],
+      }));
     }
   }
 
@@ -163,18 +210,26 @@
       if (!file.type.startsWith("audio/") && !/\.(mp3|m4a|aac|flac|ogg|opus|wav)$/i.test(file.name)) continue;
       const { title, artist } = parseName(file.name);
       const t = { id: uid(), title, artist, blob: file };
-      await dbPut(t);
+      await dbPut(TRACKS, t);
       state.library.push(t);
       state.byId.set(t.id, t);
     }
-    renderLibrary();
-    renderQueue();
+    refreshAll();
   }
 
   async function removeTrack(id) {
-    await dbDelete(id);
+    await dbDelete(TRACKS, id);
     state.library = state.library.filter((t) => t.id !== id);
     state.byId.delete(id);
+
+    // Drop the track from every playlist that holds it.
+    for (const pl of state.playlists) {
+      if (pl.trackIds.includes(id)) {
+        pl.trackIds = pl.trackIds.filter((x) => x !== id);
+        await dbPut(PLAYLISTS, pl);
+      }
+    }
+
     const wasPlaying = currentId() === id;
     state.context = state.context.filter((x) => x !== id);
     state.order = state.order.filter((x) => x !== id);
@@ -188,14 +243,226 @@
     } else {
       state.index = state.order.indexOf(currentId());
     }
-    renderLibrary();
-    renderQueue();
-    updateChrome();
+    refreshAll();
+  }
+
+  // ---------- playlists ----------
+  async function createPlaylist(name) {
+    const clean = name.trim();
+    if (!clean) return null;
+    const pl = { id: uid(), name: clean, trackIds: [], createdAt: Date.now() };
+    await dbPut(PLAYLISTS, pl);
+    state.playlists.push(pl);
+    state.playlists.sort((a, b) => a.createdAt - b.createdAt);
+    return pl;
+  }
+
+  async function savePlaylist(pl) {
+    await dbPut(PLAYLISTS, pl);
+  }
+
+  function renderPlaylists() {
+    els.playlistList.replaceChildren();
+    els.playlistsEmpty.hidden = state.playlists.length > 0;
+    for (const pl of state.playlists) {
+      els.playlistList.append(playlistRow(pl, () => openPlaylistSheet(pl.id)));
+    }
+  }
+
+  function playlistRow(pl, onActivate) {
+    const li = document.createElement("li");
+    const cover = document.createElement("div");
+    cover.className = "cover cover-md";
+    cover.style.background = `linear-gradient(135deg, hsl(${hueFor(pl.name)} 55% 30%), hsl(${hueFor(pl.name)} 65% 50%))`;
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    const name = document.createElement("div");
+    name.className = "title";
+    name.textContent = pl.name;
+    const count = document.createElement("div");
+    count.className = "artist";
+    count.textContent = plural(pl.trackIds.filter((id) => state.byId.has(id)).length, "song");
+    meta.append(name, count);
+    li.append(cover, meta);
+    li.addEventListener("click", onActivate);
+    return li;
+  }
+
+  function playablePlaylistIds(pl) {
+    return pl.trackIds.filter((id) => state.byId.has(id));
+  }
+
+  function playPlaylist(pl, forceShuffle) {
+    const ids = playablePlaylistIds(pl);
+    if (!ids.length) return;
+    if (forceShuffle) {
+      const start = ids[Math.floor(Math.random() * ids.length)];
+      play(start, ids, true);
+    } else {
+      play(ids[0], ids);
+    }
+  }
+
+  function openPlaylistSheet(id) {
+    state.openPlaylistId = id;
+    els.plSheet.hidden = false;
+    renderPlaylistSheet();
+  }
+
+  function renderPlaylistSheet() {
+    const pl = playlistById(state.openPlaylistId);
+    if (!pl) { els.plSheet.hidden = true; return; }
+    els.plName.textContent = pl.name;
+    const ids = playablePlaylistIds(pl);
+    els.plCount.textContent = plural(ids.length, "song");
+    els.plPlay.disabled = !ids.length;
+    els.plShuffle.disabled = !ids.length;
+    els.plTracks.replaceChildren();
+    if (!pl.trackIds.length) {
+      els.plTracks.append(emptyItem("This playlist is empty. Use + on a song in the Songs tab to add it."));
+      return;
+    }
+    pl.trackIds.forEach((tid, i) => {
+      const t = track(tid);
+      if (!t) return;
+      els.plTracks.append(trackRow(t, {
+        onActivate: () => play(t.id, playablePlaylistIds(pl)),
+        actions: [
+          { label: "↑", aria: "Move up", disabled: i === 0, onClick: () => movePlaylistTrack(pl, i, -1) },
+          { label: "↓", aria: "Move down", disabled: i === pl.trackIds.length - 1, onClick: () => movePlaylistTrack(pl, i, 1) },
+          { label: "×", aria: "Remove from playlist", onClick: () => removeFromPlaylist(pl, i) },
+        ],
+      }));
+    });
+  }
+
+  async function movePlaylistTrack(pl, index, dir) {
+    const target = index + dir;
+    if (target < 0 || target >= pl.trackIds.length) return;
+    [pl.trackIds[index], pl.trackIds[target]] = [pl.trackIds[target], pl.trackIds[index]];
+    await savePlaylist(pl);
+    refreshAll();
+  }
+
+  async function removeFromPlaylist(pl, index) {
+    pl.trackIds.splice(index, 1);
+    await savePlaylist(pl);
+    refreshAll();
+  }
+
+  async function addToPlaylist(pl, trackId) {
+    if (!pl.trackIds.includes(trackId)) {
+      pl.trackIds.push(trackId);
+      await savePlaylist(pl);
+    }
+    refreshAll();
+  }
+
+  async function renamePlaylist(pl) {
+    const name = window.prompt("Playlist name", pl.name);
+    if (name && name.trim()) {
+      pl.name = name.trim();
+      await savePlaylist(pl);
+      refreshAll();
+    }
+  }
+
+  async function deletePlaylist(pl) {
+    if (!window.confirm(`Delete "${pl.name}"? Your songs stay in the library.`)) return;
+    await dbDelete(PLAYLISTS, pl.id);
+    state.playlists = state.playlists.filter((p) => p.id !== pl.id);
+    if (state.openPlaylistId === pl.id) {
+      state.openPlaylistId = null;
+      els.plSheet.hidden = true;
+    }
+    refreshAll();
+  }
+
+  // ---------- add-to-playlist sheet ----------
+  function openAddSheet(trackId) {
+    state.addTrackId = trackId;
+    els.addSheet.hidden = false;
+    renderAddSheet();
+  }
+
+  function renderAddSheet() {
+    els.addList.replaceChildren();
+    if (!state.playlists.length) {
+      els.addList.append(emptyItem("No playlists yet. Create one above."));
+      return;
+    }
+    for (const pl of state.playlists) {
+      const already = pl.trackIds.includes(state.addTrackId);
+      const row = playlistRow(pl, () => {
+        if (already) return;
+        addToPlaylist(pl, state.addTrackId);
+        els.addSheet.hidden = true;
+      });
+      if (already) row.classList.add("muted-row");
+      els.addList.append(row);
+    }
+  }
+
+  async function newPlaylistFlow(thenAddTrack) {
+    const name = window.prompt("Playlist name");
+    const pl = await createPlaylist(name || "");
+    if (!pl) return;
+    if (thenAddTrack && state.addTrackId) {
+      pl.trackIds.push(state.addTrackId);
+      await savePlaylist(pl);
+      els.addSheet.hidden = true;
+    }
+    refreshAll();
+  }
+
+  // ---------- search ----------
+  function renderSearch() {
+    const q = els.search.value.trim().toLowerCase();
+    els.searchPlaylists.replaceChildren();
+    els.searchSongs.replaceChildren();
+    if (!q) {
+      els.searchHint.hidden = false;
+      els.searchNone.hidden = true;
+      for (const el of [els.searchPlaylistsHead, els.searchPlaylists, els.searchSongsHead, els.searchSongs]) el.hidden = true;
+      return;
+    }
+    const pls = state.playlists.filter((p) => p.name.toLowerCase().includes(q));
+    const songs = state.library.filter((t) =>
+      t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q));
+
+    for (const pl of pls) els.searchPlaylists.append(playlistRow(pl, () => openPlaylistSheet(pl.id)));
+    for (const t of songs) {
+      els.searchSongs.append(trackRow(t, {
+        onActivate: () => play(t.id, songs.map((x) => x.id)),
+        actions: [{ label: "+", aria: "Add to playlist", onClick: () => openAddSheet(t.id) }],
+      }));
+    }
+
+    els.searchHint.hidden = true;
+    els.searchPlaylistsHead.hidden = !pls.length;
+    els.searchPlaylists.hidden = !pls.length;
+    els.searchSongsHead.hidden = !songs.length;
+    els.searchSongs.hidden = !songs.length;
+    els.searchNone.hidden = pls.length + songs.length > 0;
+  }
+
+  function showTab(name) {
+    state.tab = name;
+    els.viewSongs.hidden = name !== "songs";
+    els.viewPlaylists.hidden = name !== "playlists";
+    els.viewSearch.hidden = name !== "search";
+    for (const t of els.tabs) {
+      const on = t.dataset.tab === name;
+      t.setAttribute("aria-selected", String(on));
+      t.classList.toggle("on", on);
+    }
+    if (name === "search") els.search.focus({ preventScroll: true });
+    refreshAll();
   }
 
   // ---------- playback ----------
-  function buildOrder(ids, startId) {
-    if (!state.shuffle) return ids.slice();
+  function buildOrder(ids, startId, shuffleOn = state.shuffle) {
+    if (!shuffleOn) return ids.slice();
     const rest = ids.filter((x) => x !== startId);
     for (let i = rest.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
@@ -204,10 +471,12 @@
     return startId ? [startId, ...rest] : rest;
   }
 
-  function play(id, context) {
+  // Starts playback of `id`. With `context`, the queue becomes that list.
+  // `forceShuffle` shuffles this queue without changing the global shuffle setting.
+  function play(id, context, forceShuffle) {
     if (context) {
       state.context = context.slice();
-      state.order = buildOrder(state.context, id);
+      state.order = buildOrder(state.context, id, forceShuffle ?? state.shuffle);
       state.index = state.order.indexOf(id);
     } else {
       state.index = state.order.indexOf(id);
@@ -227,8 +496,7 @@
     els.timeNow.textContent = "0:00";
     if (autoplay) els.audio.play().catch(() => {});
     updateChrome();
-    renderLibrary();
-    renderQueue();
+    refreshAll();
     updateMediaSession();
   }
 
@@ -242,8 +510,7 @@
     state.order = [];
     state.context = [];
     updateChrome();
-    renderLibrary();
-    renderQueue();
+    refreshAll();
   }
 
   function next(fromEnd = false) {
@@ -283,11 +550,11 @@
   function setShuffle(on) {
     state.shuffle = on;
     const cur = currentId();
-    state.order = buildOrder(state.context, cur);
+    state.order = buildOrder(state.context, cur, on);
     state.index = state.order.indexOf(cur);
     savePrefs();
     updateChrome();
-    renderQueue();
+    refreshAll();
   }
 
   function cycleRepeat() {
@@ -298,37 +565,40 @@
 
   // Holding next/previous changes speed until released, as in the Android app.
   function attachHold(button, action, rate) {
-    const start = (e) => {
+    let pressing = null;
+    const cancelHold = () => {
+      if (state.holding === action) {
+        state.holding = null;
+        els.audio.playbackRate = 1;
+      }
+    };
+    button.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
+      pressing = action;
       state.holding = null;
       clearTimeout(state.holdTimer);
       state.holdTimer = setTimeout(() => {
         state.holding = action;
         els.audio.playbackRate = rate;
       }, HOLD_DELAY);
-    };
-    const end = () => {
+    });
+    button.addEventListener("pointerup", () => {
       clearTimeout(state.holdTimer);
       if (state.holding === action) {
-        state.holding = null;
-        els.audio.playbackRate = 1;
-      } else if (state.holding === null && pressing === action) {
+        cancelHold();
+      } else if (pressing === action) {
         action === "next" ? next() : previous();
       }
       pressing = null;
-    };
-    let pressing = null;
-    button.addEventListener("pointerdown", (e) => { pressing = action; start(e); });
-    button.addEventListener("pointerup", end);
+    });
     button.addEventListener("pointerleave", () => {
-      if (state.holding === action) { state.holding = null; els.audio.playbackRate = 1; }
       clearTimeout(state.holdTimer);
+      cancelHold();
       pressing = null;
     });
     button.addEventListener("pointercancel", () => {
       clearTimeout(state.holdTimer);
-      state.holding = null;
-      els.audio.playbackRate = 1;
+      cancelHold();
       pressing = null;
     });
   }
@@ -361,36 +631,31 @@
     els.volume.value = String(state.volume);
   }
 
-  function coverGradient(t) {
-    return `linear-gradient(135deg, hsl(${hueFor(t.title)} 60% 35%), hsl(${hueFor(t.artist)} 70% 55%))`;
-  }
-
   function renderQueue() {
     els.queueList.replaceChildren();
     if (!state.order.length) {
-      const p = document.createElement("p");
-      p.className = "queue-empty";
-      p.textContent = "Nothing in the queue. Pick a track to start.";
-      els.queueList.appendChild(p);
+      els.queueList.append(emptyItem("Nothing in the queue. Pick a track to start."));
       return;
     }
     state.order.forEach((id, i) => {
       const t = track(id);
       if (!t) return;
-      const li = document.createElement("li");
+      const li = trackRow(t, { onActivate: () => { state.index = i; load(id, true); } });
       if (i === state.index) li.classList.add("current");
-      li.innerHTML = `
-        <div class="cover cover-sm"></div>
-        <div class="meta"><div class="title"></div><div class="artist"></div></div>`;
-      li.querySelector(".title").textContent = t.title;
-      li.querySelector(".artist").textContent = t.artist;
-      li.querySelector(".cover").style.background = coverGradient(t);
-      li.addEventListener("click", () => {
-        state.index = i;
-        load(id, true);
-      });
-      els.queueList.appendChild(li);
+      els.queueList.append(li);
     });
+  }
+
+  // Re-renders everything that depends on the library, playlists or current track.
+  function refreshAll() {
+    if (state.tab === "songs") renderSongs();
+    if (state.tab === "playlists") renderPlaylists();
+    if (state.tab === "search") renderSearch();
+    if (!els.queue.hidden) renderQueue();
+    if (!els.plSheet.hidden) renderPlaylistSheet();
+    if (!els.addSheet.hidden) renderAddSheet();
+    els.empty.hidden = state.library.length > 0;
+    updateChrome();
   }
 
   function updateMediaSession() {
@@ -417,6 +682,32 @@
       els.fileInput.value = "";
       if (files.length) await importFiles(files);
     });
+
+    for (const t of els.tabs) t.addEventListener("click", () => showTab(t.dataset.tab));
+
+    els.newPlaylist.addEventListener("click", () => newPlaylistFlow(false));
+    els.search.addEventListener("input", renderSearch);
+
+    els.plClose.addEventListener("click", () => { els.plSheet.hidden = true; state.openPlaylistId = null; });
+    els.plPlay.addEventListener("click", () => {
+      const pl = playlistById(state.openPlaylistId);
+      if (pl) playPlaylist(pl, false);
+    });
+    els.plShuffle.addEventListener("click", () => {
+      const pl = playlistById(state.openPlaylistId);
+      if (pl) playPlaylist(pl, true);
+    });
+    els.plRename.addEventListener("click", () => {
+      const pl = playlistById(state.openPlaylistId);
+      if (pl) renamePlaylist(pl);
+    });
+    els.plDelete.addEventListener("click", () => {
+      const pl = playlistById(state.openPlaylistId);
+      if (pl) deletePlaylist(pl);
+    });
+
+    els.addClose.addEventListener("click", () => { els.addSheet.hidden = true; });
+    els.addNew.addEventListener("click", () => newPlaylistFlow(true));
 
     els.miniOpen.addEventListener("click", () => { els.player.hidden = false; });
     els.playerClose.addEventListener("click", () => { els.player.hidden = true; });
@@ -477,15 +768,15 @@
     loadPrefs();
     bind();
     try {
-      const saved = await dbAll();
-      state.library = saved.sort((x, y) => x.title.localeCompare(y.title));
+      const [tracks, playlists] = await Promise.all([dbAll(TRACKS), dbAll(PLAYLISTS)]);
+      state.library = tracks.sort((x, y) => x.title.localeCompare(y.title));
       state.library.forEach((t) => state.byId.set(t.id, t));
+      state.playlists = playlists.sort((a, b) => a.createdAt - b.createdAt);
     } catch {
       // Storage blocked (private mode, for example): the app still works for this session.
     }
     els.audio.volume = state.volume;
-    renderLibrary();
-    updateChrome();
+    showTab("songs");
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("sw.js").catch(() => {});
     }

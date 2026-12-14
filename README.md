@@ -15,7 +15,14 @@ A web version of [Mochy Music](https://github.com/realidkroo/Mochy-Music), the o
 - Lock-screen and media-key controls, where the browser supports them
 - Works offline once loaded (app shell cached; audio stays on the device)
 
-**Not yet included:** album art and tag reading, playlists, search, synced lyrics, audio effects (equalizer, reverb, crossfade), and the online sources (Spotify, Apple Music, JioSaavn, Navidrome, and others). These are planned for later phases.
+**Phase 2 (done):** playlists and search
+
+- Create, rename, and delete playlists
+- Add songs to playlists from the Songs tab (+), remove them, and reorder them (up/down)
+- Play a playlist in order, or shuffled
+- Search songs by title or artist, and playlists by name
+
+**Not yet included:** album art and tag reading, drag-to-reorder, synced lyrics, audio effects (equalizer, reverb, crossfade), and the online sources (Spotify, Apple Music, JioSaavn, Navidrome, and others). These are planned for later phases.
 
 ## Running it
 
@@ -31,7 +38,7 @@ Then open http://localhost:8080. On a phone, host the folder on any static host 
 
 - `index.html`: layout (library, mini player, full player, queue)
 - `styles.css`: theme, with light and dark modes
-- `app.js`: playback, queue, library storage, and controls
+- `app.js`: playback, queue, library and playlist storage, search, and controls
 - `sw.js`: offline caching of the app shell
 - `manifest.webmanifest`: install-to-home-screen metadata
 
